@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#4a2655">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<title>Скан косметики</title>
+<style>
+:root{--bg:#f1edf4;--ink:#26222e;--muted:#6d6577;--plum:#4a2655;--card:#fff;--line:#d9d1e0;--ok:#1f6b45}
+@media (prefers-color-scheme:dark){:root{--bg:#1b1720;--ink:#efeaf3;--muted:#a79db3;--plum:#c9a3d6;--card:#272230;--line:#3a3344;--ok:#7fd1a4}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.45;padding:env(safe-area-inset-top,0) 16px env(safe-area-inset-bottom,0)}
+main{max-width:480px;margin:0 auto;padding:20px 0 32px}
+h1{font-size:1.5rem;margin:0 0 4px}
+.sub{color:var(--muted);margin:0 0 18px}
+.frame{position:relative;aspect-ratio:4/3;background:#120f16;border-radius:14px;overflow:hidden}
+video{width:100%;height:100%;object-fit:cover;display:block}
+.corner{position:absolute;width:34px;height:34px;border:3px solid #fff;opacity:.9}
+.c1{top:14px;left:14px;border-right:0;border-bottom:0;border-radius:8px 0 0 0}
+.c2{top:14px;right:14px;border-left:0;border-bottom:0;border-radius:0 8px 0 0}
+.c3{bottom:14px;left:14px;border-right:0;border-top:0;border-radius:0 0 0 8px}
+.c4{bottom:14px;right:14px;border-left:0;border-top:0;border-radius:0 0 8px 0}
+.hint{position:absolute;inset:0;display:grid;place-items:center;color:#cfc6d8;text-align:center;padding:24px}
+.row{display:flex;gap:10px;margin-top:14px}
+button{flex:1;font:inherit;font-weight:600;padding:14px;border-radius:12px;border:1.5px solid var(--plum);background:transparent;color:var(--plum);cursor:pointer}
+button.primary{background:var(--plum);color:var(--bg)}
+button:disabled{opacity:.45}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-top:16px}
+.card h2{font-size:1rem;margin:0 0 6px}
+.code{font-size:1.4rem;font-weight:700;letter-spacing:.04em;color:var(--ok);word-break:break-all}
+.card img{width:100%;border-radius:8px;display:block}
+.msg{color:var(--muted);margin:0}
+.err{color:#b3261e}
+@media (prefers-color-scheme:dark){.err{color:#ff8a80}}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>Скан косметики</h1>
+  <p class="sub">Наведи камеру на штрихкод або сфотографуй пробник.</p>
+
+  <div class="frame">
+    <video id="video" playsinline muted></video>
+    <div class="corner c1"></div><div class="corner c2"></div><div class="corner c3"></div><div class="corner c4"></div>
+    <div class="hint" id="hint">Камера вимкнена</div>
+  </div>
+
+  <div class="row">
+    <button class="primary" id="startBtn">Сканувати</button>
+    <button id="photoBtn" disabled>Сфотографувати</button>
+  </div>
+  <div class="row"><button id="stopBtn" disabled>Вимкнути камеру</button></div>
+
+  <div class="card" id="result" hidden>
+    <h2 id="resTitle"></h2>
+    <div id="resBody"></div>
+  </div>
+</main>
+<canvas id="canvas" hidden></canvas>
+
+<script>
+const $ = id => document.getElementById(id);
+const video = $('video'), canvas = $('canvas');
+const startBtn = $('startBtn'), photoBtn = $('photoBtn'), stopBtn = $('stopBtn');
+let stream = null, scanning = false, detector = null;
+
+if ('BarcodeDetector' in window) {
+  detector = new BarcodeDetector({formats: ['ean_13','ean_8','upc_a','upc_e','code_128','code_39','qr_code']});
+}
+
+function show(title, html){
+  $('resTitle').textContent = title;
+  $('resBody').innerHTML = html;
+  $('result').hidden = false;
+  $('result').scrollIntoView({behavior:'smooth', block:'nearest'});
+}
+function esc(s){ return s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+async function startCamera(){
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}, audio:false});
+  }catch(e){
+    show('Немає доступу до камери','<p class="msg err">Дозволь камеру в налаштуваннях Chrome для цього сайту й спробуй ще раз.</p>');
+    return;
+  }
+  video.srcObject = stream;
+  await video.play();
+  $('hint').hidden = true;
+  startBtn.disabled = true; photoBtn.disabled = false; stopBtn.disabled = false;
+  if (detector){
+    scanning = true; scanLoop();
+  } else {
+    show('Сканер штрихкодів недоступний','<p class="msg">Цей браузер не вміє читати штрихкоди. Відкрий сторінку в Chrome на Android, а поки що можна фотографувати.</p>');
+  }
+}
+
+function stopCamera(){
+  scanning = false;
+  if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
+  video.srcObject = null;
+  $('hint').hidden = false;
+  startBtn.disabled = false; photoBtn.disabled = true; stopBtn.disabled = true;
+}
+
+async function scanLoop(){
+  if (!scanning) return;
+  try{
+    const codes = await detector.detect(video);
+    if (codes.length){
+      const c = codes[0];
+      if (navigator.vibrate) navigator.vibrate(80);
+      show('Штрихкод знайдено', '<div class="code">' + esc(c.rawValue) + '</div><p class="msg">Формат: ' + esc(c.format) + '</p>');
+      stopCamera();
+      return;
+    }
+  }catch(e){}
+  setTimeout(() => requestAnimationFrame(scanLoop), 200);
+}
+
+function takePhoto(){
+  const w = video.videoWidth, h = video.videoHeight;
+  if (!w) return;
+  const max = 1280, k = Math.min(1, max / Math.max(w, h));
+  canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
+  canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+  const url = canvas.toDataURL('image/jpeg', 0.85);
+  show('Фото зроблено', '<img alt="Фото продукту" src="' + url + '"><p class="msg">На наступному етапі це фото розпізнаватиметься.</p>');
+}
+
+startBtn.onclick = startCamera;
+stopBtn.onclick = stopCamera;
+photoBtn.onclick = takePhoto;
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
