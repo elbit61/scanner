@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#4a2655">
+<meta name="google" content="notranslate">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<title>Скан косметики</title>
+<style>
+:root{--bg:#f1edf4;--ink:#26222e;--muted:#6d6577;--plum:#4a2655;--card:#fff;--line:#d9d1e0;--ok:#1f6b45}
+@media (prefers-color-scheme:dark){:root{--bg:#1b1720;--ink:#efeaf3;--muted:#a79db3;--plum:#c9a3d6;--card:#272230;--line:#3a3344;--ok:#7fd1a4}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.45;padding:env(safe-area-inset-top,0) 16px env(safe-area-inset-bottom,0)}
+main{max-width:480px;margin:0 auto;padding:20px 0 32px}
+h1{font-size:1.5rem;margin:0 0 4px}
+.sub{color:var(--muted);margin:0 0 18px}
+.frame{position:relative;aspect-ratio:4/3;background:#120f16;border-radius:14px;overflow:hidden}
+video{width:100%;height:100%;object-fit:cover;display:block}
+.corner{position:absolute;width:34px;height:34px;border:3px solid #fff;opacity:.9}
+.c1{top:14px;left:14px;border-right:0;border-bottom:0;border-radius:8px 0 0 0}
+.c2{top:14px;right:14px;border-left:0;border-bottom:0;border-radius:0 8px 0 0}
+.c3{bottom:14px;left:14px;border-right:0;border-top:0;border-radius:0 0 0 8px}
+.c4{bottom:14px;right:14px;border-left:0;border-top:0;border-radius:0 0 8px 0}
+.hint{position:absolute;inset:0;display:grid;place-items:center;color:#cfc6d8;text-align:center;padding:24px}
+.row{display:flex;gap:10px;margin-top:14px}
+button{flex:1;font:inherit;font-weight:600;padding:14px;border-radius:12px;border:1.5px solid var(--plum);background:transparent;color:var(--plum);cursor:pointer}
+button.primary{background:var(--plum);color:var(--bg)}
+button:disabled{opacity:.45}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-top:16px}
+.card h2{font-size:1rem;margin:0 0 6px}
+.code{font-size:1.4rem;font-weight:700;letter-spacing:.04em;color:var(--ok);word-break:break-all}
+.card img{width:100%;border-radius:8px;display:block}
+.msg{color:var(--muted);margin:0}
+.err{color:#b3261e}
+@media (prefers-color-scheme:dark){.err{color:#ff8a80}}
+
+input{width:100%;font:inherit;padding:12px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);margin:6px 0 10px}
+input:focus-visible{outline:3px solid var(--plum);outline-offset:1px}
+label{display:block;font-size:.9rem;color:var(--muted)}
+.prod{display:flex;gap:12px;align-items:flex-start}
+.prod img{width:72px;height:72px;object-fit:contain;background:#fff;border-radius:8px;flex:none}
+.name{font-weight:700;font-size:1.1rem}
+.src{font-size:.85rem;color:var(--muted);margin-top:6px}
+.card .row{margin-top:12px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>Скан косметики</h1>
+  <p class="sub">Наведи камеру на штрихкод або сфотографуй пробник.</p>
+
+  <div class="frame">
+    <video id="video" playsinline muted></video>
+    <div class="corner c1"></div><div class="corner c2"></div><div class="corner c3"></div><div class="corner c4"></div>
+    <div class="hint" id="hint">Камера вимкнена</div>
+  </div>
+
+  <div class="row">
+    <button class="primary" id="startBtn">Сканувати</button>
+    <button id="photoBtn">Сфотографувати</button>
+  </div>
+  <div class="row"><button id="stopBtn" disabled>Вимкнути камеру</button></div>
+
+  <div class="card" id="result" hidden>
+    <h2 id="resTitle"></h2>
+    <div id="resBody"></div>
+  </div>
+</main>
+<canvas id="canvas" hidden></canvas>
+
+<script>
+const $ = id => document.getElementById(id);
+const video = $('video'), canvas = $('canvas');
+const startBtn = $('startBtn'), photoBtn = $('photoBtn'), stopBtn = $('stopBtn');
+let stream = null, scanning = false, detector = null;
+
+if ('BarcodeDetector' in window) {
+  detector = new BarcodeDetector({formats: ['ean_13','ean_8','upc_a','upc_e','code_128','code_39']});
+}
+
+function esc(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function show(title, html){
+  $('resTitle').textContent = title;
+  $('resBody').innerHTML = html;
+  $('result').hidden = false;
+  $('result').scrollIntoView({behavior:'smooth', block:'nearest'});
+}
+
+/* ---------- Камера ---------- */
+async function startCamera(){
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}, audio:false});
+  }catch(e){
+    show('Немає доступу до камери','<p class="msg err">Дозволь камеру в налаштуваннях Chrome для цього сайту й спробуй ще раз.</p>');
+    return;
+  }
+  video.srcObject = stream;
+  await video.play();
+  $('hint').hidden = true;
+  startBtn.disabled = true; stopBtn.disabled = false;
+  if (detector){ scanning = true; scanLoop(); }
+  else show('Сканер штрихкодів недоступний','<p class="msg">Цей браузер не вміє читати штрихкоди. Відкрий сторінку в Chrome на Android, а поки що можна фотографувати.</p>');
+}
+function stopCamera(){
+  scanning = false;
+  if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
+  video.srcObject = null;
+  $('hint').hidden = false;
+  startBtn.disabled = false; stopBtn.disabled = true;
+}
+async function scanLoop(){
+  if (!scanning) return;
+  try{
+    const codes = await detector.detect(video);
+    if (codes.length){
+      if (navigator.vibrate) navigator.vibrate(80);
+      const code = codes[0].rawValue;
+      stopCamera();
+      identify(code);
+      return;
+    }
+  }catch(e){}
+  setTimeout(() => requestAnimationFrame(scanLoop), 200);
+}
+function takePhoto(){
+  const w = video.videoWidth, h = video.videoHeight;
+  if (!w) return;
+  const k = Math.min(1, 1280 / Math.max(w, h));
+  canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
+  canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+  const url = canvas.toDataURL('image/jpeg', 0.85);
+  stopCamera();
+  manualForm({photo:url, note:'Автоматичне розпізнавання за фото з’явиться пізніше. Поки що введи назву вручну.'});
+}
+
+/* ---------- Пошук продукту за штрихкодом ---------- */
+const SOURCES = [
+  {host:'world.openbeautyfacts.org', label:'Open Beauty Facts'},
+  {host:'world.openfoodfacts.org',   label:'Open Food Facts'}
+];
+async function lookup(code){
+  let reached = false;
+  for (const s of SOURCES){
+    try{
+      const url = 'https://' + s.host + '/api/v2/product/' + encodeURIComponent(code) +
+        '.json?fields=product_name,product_name_uk,brands,quantity,image_front_small_url';
+      const r = await fetch(url);
+      if (r.status !== 404 && !r.ok) continue;
+      reached = true;
+      let j = null;
+      try { j = await r.json(); } catch(e) { continue; }
+      if (!j) continue;
+      const p = j.product;
+      if (j.status === 1 && p && (p.product_name || p.product_name_uk || p.brands)){
+        return {found:true, code, name:p.product_name_uk || p.product_name || '', brand:p.brands || '',
+                qty:p.quantity || '', img:p.image_front_small_url || '', source:s.label};
+      }
+    }catch(e){}
+  }
+  return {found:false, offline:!reached, code};
+}
+async function identify(code){
+  show('Шукаю продукт…', '<div class="code">' + esc(code) + '</div><p class="msg">Перевіряю базу даних.</p>');
+  const res = await lookup(code);
+  if (res.found) return confirmCard(res);
+  const note = res.offline
+    ? 'Немає з’єднання з інтернетом або база недоступна. Введи назву вручну.'
+    : 'У відкритих базах цього штрихкоду немає. Введи назву вручну.';
+  manualForm({code, note});
+}
+
+/* ---------- Підтвердження ---------- */
+let current = null;
+function confirmCard(p){
+  current = p;
+  const img = p.img ? '<img alt="" src="' + esc(p.img) + '">' : '';
+  show('Це твій продукт?',
+    '<div class="prod">' + img + '<div><div class="name">' + esc(p.name || 'Без назви') + '</div>' +
+    (p.brand ? '<div>' + esc(p.brand) + '</div>' : '') +
+    (p.qty ? '<div class="msg">' + esc(p.qty) + '</div>' : '') + '</div></div>' +
+    '<div class="src">Штрихкод ' + esc(p.code) + ' · джерело: ' + esc(p.source) + '</div>' +
+    '<div class="row"><button class="primary" id="yesBtn">Так, вірно</button><button id="noBtn">Ні</button></div>');
+  $('yesBtn').onclick = () => confirmed(p);
+  $('noBtn').onclick = () => manualForm({code:p.code, note:'Введи правильну назву.'});
+}
+function manualForm(o){
+  const photo = o.photo ? '<img alt="Фото продукту" src="' + o.photo + '" style="margin-bottom:10px">' : '';
+  show('Введи продукт вручну',
+    photo +
+    '<p class="msg">' + esc(o.note || '') + '</p>' +
+    '<label for="fName">Назва</label><input id="fName" autocomplete="off">' +
+    '<label for="fBrand">Бренд</label><input id="fBrand" autocomplete="off">' +
+    '<div class="row"><button class="primary" id="saveBtn">Підтвердити</button></div>');
+  $('saveBtn').onclick = () => {
+    const name = $('fName').value.trim();
+    if (!name){ $('fName').focus(); return; }
+    confirmed({code:o.code || '', name, brand:$('fBrand').value.trim(), qty:'', img:'', source:'введено вручну', photo:o.photo || ''});
+  };
+}
+function confirmed(p){
+  current = p;
+  show('Продукт підтверджено',
+    '<div class="name">' + esc(p.name) + '</div>' + (p.brand ? '<div>' + esc(p.brand) + '</div>' : '') +
+    '<p class="msg">Наступний етап: інструкція, коли користуватися, а коли ні.</p>' +
+    '<div class="row"><button class="primary" id="againBtn">Сканувати ще</button></div>');
+  $('againBtn').onclick = () => { $('result').hidden = true; startCamera(); };
+}
+
+startBtn.onclick = startCamera;
+stopBtn.onclick = stopCamera;
+photoBtn.onclick = () => { if (stream) takePhoto(); else startCamera(); };
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
