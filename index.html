@@ -259,7 +259,9 @@ function guidePrompt(p){
   show('Інструкція',
     '<p class="msg">Щоб показати рекомендації виробника, потрібне фото етикетки з текстом інструкції (зазвичай це зворотний бік упаковки). Без фото буде лише загальна інформація.</p>' +
     '<div class="row"><button class="primary" id="gLabel">Сфотографувати етикетку</button></div>' +
+    '<div class="row"><button id="gWeb">Знайти на сайті виробника</button></div>' +
     '<div class="row"><button id="gNoPhoto">Без фото (лише загальне)</button></div>');
+  $('gWeb').onclick = () => getWebGuide(p);
   $('gLabel').onclick = () => { $('result').hidden = true; labelMode = true; startCamera(); window.scrollTo({top:0, behavior:'smooth'}); };
   $('gNoPhoto').onclick = () => getGuide(p, '');
 }
@@ -302,8 +304,49 @@ function renderGuide(g, p){
   show('Інструкція: ' + (p.name || ''),
     labelHtml + genHtml +
     '<p class="note">Це довідкова інформація, а не медична порада. Якщо є алергія, захворювання шкіри, вагітність або сумніви, прочитай вкладиш у коробці або запитай лікаря чи фармацевта.</p>' +
+    '<div class="row"><button id="webBtn">Знайти на сайті виробника</button></div>' +
     '<div class="row"><button class="primary" id="againBtn2">Сканувати ще</button></div>');
+  $('webBtn').onclick = () => getWebGuide(p);
   $('againBtn2').onclick = () => { $('result').hidden = true; startCamera(); };
+}
+
+/* ---------- Сайт виробника ---------- */
+async function getWebGuide(p){
+  const base = workerUrl();
+  if (!base) return show('Інструкція', '<p class="msg err">Не вказана адреса сервера. Додай її в «Налаштуваннях» внизу сторінки.</p>');
+  show('Шукаю на сайті виробника…', '<p class="msg">Це може зайняти до хвилини.</p>');
+  try{
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 70000);
+    const r = await fetch(base, {method:'POST', headers:{'Content-Type':'application/json'}, signal:ctrl.signal,
+      body: JSON.stringify({mode:'web', name:p.name, brand:p.brand || '', code:p.code || ''})});
+    clearTimeout(timer);
+    if (!r.ok) throw new Error('http ' + r.status);
+    renderWeb(await r.json(), p);
+  }catch(e){
+    show('Не вдалося виконати пошук',
+      '<p class="msg err">Немає відповіді від сервера. Перевір інтернет і спробуй ще раз.</p>' +
+      '<div class="row"><button class="primary" id="retryWeb">Спробувати ще</button></div>');
+    $('retryWeb').onclick = () => getWebGuide(p);
+  }
+}
+function renderWeb(w, p){
+  let host = '';
+  try { if (w.found && /^https:\/\//.test(w.source_url)) host = new URL(w.source_url).hostname; } catch(e){}
+  let html;
+  if (host){
+    html = '<span class="badge">З сайту виробника</span>' +
+      '<p class="msg" style="margin:6px 0 0">Джерело: <a href="' + esc(w.source_url) + '" target="_blank" rel="noopener">' + esc(host) + '</a></p>' +
+      listBlock('Як користуватися', w.how_to_use) + listBlock('Коли користуватися', w.when_to_use) +
+      listBlock('Коли не користуватися', w.when_not_to_use) + listBlock('Застереження', w.warnings) +
+      '<p class="note">Перевір, що це офіційний сайт саме цього виробника, і відкрий сторінку, щоб побачити повний текст.</p>';
+  } else {
+    html = '<p class="msg">Офіційної сторінки виробника з інструкцією для цього продукту не знайдено. Спробуй сфотографувати етикетку.</p>';
+  }
+  show('Сайт виробника: ' + (p.name || ''), html +
+    '<p class="note">Це довідкова інформація, а не медична порада. При алергії, захворюваннях шкіри чи вагітності запитай лікаря або фармацевта.</p>' +
+    '<div class="row"><button class="primary" id="againBtn3">Сканувати ще</button></div>');
+  $('againBtn3').onclick = () => { $('result').hidden = true; startCamera(); };
 }
 
 /* ---------- Налаштування ---------- */
