@@ -62,9 +62,10 @@ label{display:block;font-size:.9rem;color:var(--muted)}
 
   <div class="row">
     <button class="primary" id="startBtn">Сканувати</button>
-    <button id="photoBtn" disabled>Сфотографувати</button>
+    <button id="photoBtn">Сфотографувати</button>
   </div>
   <div class="row"><button id="stopBtn" disabled>Вимкнути камеру</button></div>
+  <div class="row"><button id="setBtn" style="border-color:transparent;font-weight:500;text-decoration:underline">Налаштування</button></div>
 
   <div class="card" id="result" hidden>
     <h2 id="resTitle"></h2>
@@ -102,7 +103,7 @@ async function startCamera(){
   video.srcObject = stream;
   await video.play();
   $('hint').hidden = true;
-  startBtn.disabled = true; photoBtn.disabled = false; stopBtn.disabled = false;
+  startBtn.disabled = true; stopBtn.disabled = false;
   if (detector){ scanning = true; scanLoop(); }
   else show('Сканер штрихкодів недоступний','<p class="msg">Цей браузер не вміє читати штрихкоди. Відкрий сторінку в Chrome на Android, а поки що можна фотографувати.</p>');
 }
@@ -111,7 +112,7 @@ function stopCamera(){
   if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
   video.srcObject = null;
   $('hint').hidden = false;
-  startBtn.disabled = false; photoBtn.disabled = true; stopBtn.disabled = true;
+  startBtn.disabled = false; stopBtn.disabled = true;
 }
 async function scanLoop(){
   if (!scanning) return;
@@ -135,7 +136,7 @@ function takePhoto(){
   canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
   const url = canvas.toDataURL('image/jpeg', 0.85);
   stopCamera();
-  manualForm({photo:url, note:'Автоматичне розпізнавання за фото з’явиться пізніше. Поки що введи назву вручну.'});
+  recognizePhoto(url);
 }
 
 /* ---------- Пошук продукту за штрихкодом ---------- */
@@ -174,19 +175,48 @@ async function identify(code){
   manualForm({code, note});
 }
 
+/* ---------- Розпізнавання за фото ---------- */
+async function recognizePhoto(photo){
+  const base = (localStorage.getItem('workerUrl') || '').trim();
+  if (!base){
+    return manualForm({photo, note:'Розпізнавання за фото ще не налаштоване. Додай адресу сервера в «Налаштуваннях» внизу сторінки, а поки введи назву вручну.'});
+  }
+  show('Розпізнаю фото…', '<img alt="Фото продукту" src="' + photo + '" style="margin-bottom:10px"><p class="msg">Зазвичай це займає кілька секунд.</p>');
+  try{
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 30000);
+    const r = await fetch(base, {
+      method:'POST', headers:{'Content-Type':'application/json'}, signal:ctrl.signal,
+      body: JSON.stringify({image: photo.split(',')[1], media_type:'image/jpeg'})
+    });
+    clearTimeout(timer);
+    if (!r.ok) throw new Error('http ' + r.status);
+    const d = await r.json();
+    if (d.name && (d.confidence === 'high' || d.confidence === 'medium')){
+      return confirmCard({code:'', name:d.name, brand:d.brand || '', qty:d.volume || '', img:'', photo, source:'розпізнано за фото (ШІ)'});
+    }
+    manualForm({photo, name:d.name || '', brand:d.brand || '',
+      note: d.name ? 'Не впевнена в розпізнаванні. Перевір і виправ.'
+                   : 'Не вдалося розпізнати. Зроби фото ближче й без відблисків або введи назву вручну.'});
+  }catch(e){
+    manualForm({photo, note:'Не вдалося отримати відповідь від сервера розпізнавання. Введи назву вручну.'});
+  }
+}
+
 /* ---------- Підтвердження ---------- */
 let current = null;
 function confirmCard(p){
   current = p;
-  const img = p.img ? '<img alt="" src="' + esc(p.img) + '">' : '';
+  const pic = p.img || p.photo || '';
+  const img = pic ? '<img alt="" src="' + esc(pic) + '">' : '';
   show('Це твій продукт?',
     '<div class="prod">' + img + '<div><div class="name">' + esc(p.name || 'Без назви') + '</div>' +
     (p.brand ? '<div>' + esc(p.brand) + '</div>' : '') +
     (p.qty ? '<div class="msg">' + esc(p.qty) + '</div>' : '') + '</div></div>' +
-    '<div class="src">Штрихкод ' + esc(p.code) + ' · джерело: ' + esc(p.source) + '</div>' +
+    '<div class="src">' + (p.code ? 'Штрихкод ' + esc(p.code) + ' · ' : '') + 'джерело: ' + esc(p.source) + '</div>' +
     '<div class="row"><button class="primary" id="yesBtn">Так, вірно</button><button id="noBtn">Ні</button></div>');
   $('yesBtn').onclick = () => confirmed(p);
-  $('noBtn').onclick = () => manualForm({code:p.code, note:'Введи правильну назву.'});
+  $('noBtn').onclick = () => manualForm({code:p.code, photo:p.photo, note:'Введи правильну назву.'});
 }
 function manualForm(o){
   const photo = o.photo ? '<img alt="Фото продукту" src="' + o.photo + '" style="margin-bottom:10px">' : '';
@@ -196,6 +226,8 @@ function manualForm(o){
     '<label for="fName">Назва</label><input id="fName" autocomplete="off">' +
     '<label for="fBrand">Бренд</label><input id="fBrand" autocomplete="off">' +
     '<div class="row"><button class="primary" id="saveBtn">Підтвердити</button></div>');
+  $('fName').value = o.name || '';
+  $('fBrand').value = o.brand || '';
   $('saveBtn').onclick = () => {
     const name = $('fName').value.trim();
     if (!name){ $('fName').focus(); return; }
@@ -211,9 +243,24 @@ function confirmed(p){
   $('againBtn').onclick = () => { $('result').hidden = true; startCamera(); };
 }
 
+/* ---------- Налаштування ---------- */
+function showSettings(){
+  show('Налаштування',
+    '<label for="fUrl">Адреса сервера розпізнавання</label>' +
+    '<input id="fUrl" inputmode="url" autocomplete="off" placeholder="https://…workers.dev">' +
+    '<p class="msg">Її видає Cloudflare після створення Worker.</p>' +
+    '<div class="row"><button class="primary" id="urlSave">Зберегти</button></div>');
+  $('fUrl').value = localStorage.getItem('workerUrl') || '';
+  $('urlSave').onclick = () => {
+    localStorage.setItem('workerUrl', $('fUrl').value.trim());
+    show('Збережено', '<p class="msg">Тепер фото розпізнаватимуться автоматично.</p>');
+  };
+}
+$('setBtn').onclick = showSettings;
+
 startBtn.onclick = startCamera;
 stopBtn.onclick = stopCamera;
-photoBtn.onclick = takePhoto;
+photoBtn.onclick = () => { if (stream) takePhoto(); else startCamera(); };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 </script>
 </body>
