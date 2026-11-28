@@ -37,6 +37,15 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 .msg{color:var(--muted);margin:0}
 .err{color:#b3261e}
 @media (prefers-color-scheme:dark){.err{color:#ff8a80}}
+
+input{width:100%;font:inherit;padding:12px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);margin:6px 0 10px}
+input:focus-visible{outline:3px solid var(--plum);outline-offset:1px}
+label{display:block;font-size:.9rem;color:var(--muted)}
+.prod{display:flex;gap:12px;align-items:flex-start}
+.prod img{width:72px;height:72px;object-fit:contain;background:#fff;border-radius:8px;flex:none}
+.name{font-weight:700;font-size:1.1rem}
+.src{font-size:.85rem;color:var(--muted);margin-top:6px}
+.card .row{margin-top:12px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -71,17 +80,18 @@ const startBtn = $('startBtn'), photoBtn = $('photoBtn'), stopBtn = $('stopBtn')
 let stream = null, scanning = false, detector = null;
 
 if ('BarcodeDetector' in window) {
-  detector = new BarcodeDetector({formats: ['ean_13','ean_8','upc_a','upc_e','code_128','code_39','qr_code']});
+  detector = new BarcodeDetector({formats: ['ean_13','ean_8','upc_a','upc_e','code_128','code_39']});
 }
 
+function esc(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function show(title, html){
   $('resTitle').textContent = title;
   $('resBody').innerHTML = html;
   $('result').hidden = false;
   $('result').scrollIntoView({behavior:'smooth', block:'nearest'});
 }
-function esc(s){ return s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 
+/* ---------- Камера ---------- */
 async function startCamera(){
   try{
     stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}, audio:false});
@@ -93,13 +103,9 @@ async function startCamera(){
   await video.play();
   $('hint').hidden = true;
   startBtn.disabled = true; photoBtn.disabled = false; stopBtn.disabled = false;
-  if (detector){
-    scanning = true; scanLoop();
-  } else {
-    show('Сканер штрихкодів недоступний','<p class="msg">Цей браузер не вміє читати штрихкоди. Відкрий сторінку в Chrome на Android, а поки що можна фотографувати.</p>');
-  }
+  if (detector){ scanning = true; scanLoop(); }
+  else show('Сканер штрихкодів недоступний','<p class="msg">Цей браузер не вміє читати штрихкоди. Відкрий сторінку в Chrome на Android, а поки що можна фотографувати.</p>');
 }
-
 function stopCamera(){
   scanning = false;
   if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
@@ -107,36 +113,105 @@ function stopCamera(){
   $('hint').hidden = false;
   startBtn.disabled = false; photoBtn.disabled = true; stopBtn.disabled = true;
 }
-
 async function scanLoop(){
   if (!scanning) return;
   try{
     const codes = await detector.detect(video);
     if (codes.length){
-      const c = codes[0];
       if (navigator.vibrate) navigator.vibrate(80);
-      show('Штрихкод знайдено', '<div class="code">' + esc(c.rawValue) + '</div><p class="msg">Формат: ' + esc(c.format) + '</p>');
+      const code = codes[0].rawValue;
       stopCamera();
+      identify(code);
       return;
     }
   }catch(e){}
   setTimeout(() => requestAnimationFrame(scanLoop), 200);
 }
-
 function takePhoto(){
   const w = video.videoWidth, h = video.videoHeight;
   if (!w) return;
-  const max = 1280, k = Math.min(1, max / Math.max(w, h));
+  const k = Math.min(1, 1280 / Math.max(w, h));
   canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
   canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
   const url = canvas.toDataURL('image/jpeg', 0.85);
-  show('Фото зроблено', '<img alt="Фото продукту" src="' + url + '"><p class="msg">На наступному етапі це фото розпізнаватиметься.</p>');
+  stopCamera();
+  manualForm({photo:url, note:'Автоматичне розпізнавання за фото з’явиться пізніше. Поки що введи назву вручну.'});
+}
+
+/* ---------- Пошук продукту за штрихкодом ---------- */
+const SOURCES = [
+  {host:'world.openbeautyfacts.org', label:'Open Beauty Facts'},
+  {host:'world.openfoodfacts.org',   label:'Open Food Facts'}
+];
+async function lookup(code){
+  let reached = false;
+  for (const s of SOURCES){
+    try{
+      const url = 'https://' + s.host + '/api/v2/product/' + encodeURIComponent(code) +
+        '.json?fields=product_name,product_name_uk,brands,quantity,image_front_small_url';
+      const r = await fetch(url);
+      if (!r.ok) continue;
+      reached = true;
+      const j = await r.json();
+      const p = j.product;
+      if (j.status === 1 && p && (p.product_name || p.product_name_uk || p.brands)){
+        return {found:true, code, name:p.product_name_uk || p.product_name || '', brand:p.brands || '',
+                qty:p.quantity || '', img:p.image_front_small_url || '', source:s.label};
+      }
+    }catch(e){}
+  }
+  return {found:false, offline:!reached, code};
+}
+async function identify(code){
+  show('Шукаю продукт…', '<div class="code">' + esc(code) + '</div><p class="msg">Перевіряю базу даних.</p>');
+  const res = await lookup(code);
+  if (res.found) return confirmCard(res);
+  const note = res.offline
+    ? 'Немає з’єднання з інтернетом або база недоступна. Введи назву вручну.'
+    : 'У відкритих базах цього штрихкоду немає. Введи назву вручну.';
+  manualForm({code, note});
+}
+
+/* ---------- Підтвердження ---------- */
+let current = null;
+function confirmCard(p){
+  current = p;
+  const img = p.img ? '<img alt="" src="' + esc(p.img) + '">' : '';
+  show('Це твій продукт?',
+    '<div class="prod">' + img + '<div><div class="name">' + esc(p.name || 'Без назви') + '</div>' +
+    (p.brand ? '<div>' + esc(p.brand) + '</div>' : '') +
+    (p.qty ? '<div class="msg">' + esc(p.qty) + '</div>' : '') + '</div></div>' +
+    '<div class="src">Штрихкод ' + esc(p.code) + ' · джерело: ' + esc(p.source) + '</div>' +
+    '<div class="row"><button class="primary" id="yesBtn">Так, вірно</button><button id="noBtn">Ні</button></div>');
+  $('yesBtn').onclick = () => confirmed(p);
+  $('noBtn').onclick = () => manualForm({code:p.code, note:'Введи правильну назву.'});
+}
+function manualForm(o){
+  const photo = o.photo ? '<img alt="Фото продукту" src="' + o.photo + '" style="margin-bottom:10px">' : '';
+  show('Введи продукт вручну',
+    photo +
+    '<p class="msg">' + esc(o.note || '') + '</p>' +
+    '<label for="fName">Назва</label><input id="fName" autocomplete="off">' +
+    '<label for="fBrand">Бренд</label><input id="fBrand" autocomplete="off">' +
+    '<div class="row"><button class="primary" id="saveBtn">Підтвердити</button></div>');
+  $('saveBtn').onclick = () => {
+    const name = $('fName').value.trim();
+    if (!name){ $('fName').focus(); return; }
+    confirmed({code:o.code || '', name, brand:$('fBrand').value.trim(), qty:'', img:'', source:'введено вручну', photo:o.photo || ''});
+  };
+}
+function confirmed(p){
+  current = p;
+  show('Продукт підтверджено',
+    '<div class="name">' + esc(p.name) + '</div>' + (p.brand ? '<div>' + esc(p.brand) + '</div>' : '') +
+    '<p class="msg">Наступний етап: інструкція, коли користуватися, а коли ні.</p>' +
+    '<div class="row"><button class="primary" id="againBtn">Сканувати ще</button></div>');
+  $('againBtn').onclick = () => { $('result').hidden = true; startCamera(); };
 }
 
 startBtn.onclick = startCamera;
 stopBtn.onclick = stopCamera;
 photoBtn.onclick = takePhoto;
-
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 </script>
 </body>
