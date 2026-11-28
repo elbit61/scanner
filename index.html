@@ -56,6 +56,9 @@ button.item{display:flex;gap:12px;align-items:center;text-align:left;width:100%;
 .item .ph{width:48px;height:48px;border-radius:6px;background:var(--bg);flex:none}
 .item small{display:block;color:var(--muted);font-weight:400}
 .danger{border-color:#b3261e;color:#b3261e}
+.irow{display:flex;gap:8px;align-items:stretch;margin-top:8px}
+.irow .item{margin-top:0;flex:1;width:auto}
+button.del{flex:none;width:48px;padding:0;border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:10px;font-size:1.1rem}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -437,12 +440,17 @@ async function showList(q){
     const t = norm($('qBox').value);
     const list = all.filter(x => !t || norm(x.name).includes(t) || norm(x.brand).includes(t));
     $('rows').innerHTML = list.length ? list.map(x =>
-      '<button class="item" data-id="' + esc(x.id) + '">' +
+      '<div class="irow"><button class="item" data-id="' + esc(x.id) + '">' +
       (x.thumb || x.img ? '<img alt="" src="' + esc(x.thumb || x.img) + '">' : '<span class="ph"></span>') +
       '<span><b>' + esc(x.name) + '</b>' + (x.brand ? '<small>' + esc(x.brand) + '</small>' : '') +
-      '<small>' + (x.guide ? 'є інструкція' : 'без інструкції') + (x.web ? ' · є сайт виробника' : '') + '</small></span></button>').join('')
+      '<small>' + (x.guide ? 'є інструкція' : 'без інструкції') + (x.web ? ' · є сайт виробника' : '') + '</small></span></button><button class="del" data-id="' + esc(x.id) + '" aria-label="Видалити «' + esc(x.name) + '»">✕</button></div>').join('')
       : '<p class="msg" style="margin-top:8px">' + (all.length ? 'Нічого не знайдено.' : 'Поки що порожньо. Підтверджений продукт збережеться тут автоматично.') + '</p>';
     $('rows').querySelectorAll('.item').forEach(b => b.onclick = async () => openSaved(await dbGet(b.dataset.id)));
+    $('rows').querySelectorAll('.del').forEach(b => b.onclick = async () => {
+      const x = all.find(r => r.id === b.dataset.id);
+      if (!x || !confirm('Видалити «' + x.name + '» зі збережених?')) return;
+      await dbDelete(x.id); updateCount(); showList($('qBox').value);
+    });
   };
   $('qBox').value = q || '';
   $('qBox').oninput = fill;
