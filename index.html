@@ -84,6 +84,9 @@ label{display:block;font-size:.9rem;color:var(--muted)}
 const $ = id => document.getElementById(id);
 const video = $('video'), canvas = $('canvas');
 const startBtn = $('startBtn'), photoBtn = $('photoBtn'), stopBtn = $('stopBtn');
+// Встав сюди адресу свого Worker між лапками, і вона збережеться назавжди, навіть після очищення даних.
+const DEFAULT_WORKER_URL = 'https://scanner-api.elbit61.workers.dev';
+function workerUrl(){ return (localStorage.getItem('workerUrl') || DEFAULT_WORKER_URL).trim(); }
 let stream = null, scanning = false, detector = null, labelMode = false;
 
 if ('BarcodeDetector' in window) {
@@ -184,7 +187,7 @@ async function identify(code){
 
 /* ---------- Розпізнавання за фото ---------- */
 async function recognizePhoto(photo){
-  const base = (localStorage.getItem('workerUrl') || '').trim();
+  const base = workerUrl();
   if (!base){
     return manualForm({photo, note:'Розпізнавання за фото ще не налаштоване. Додай адресу сервера в «Налаштуваннях» внизу сторінки, а поки введи назву вручну.'});
   }
@@ -261,7 +264,7 @@ function guidePrompt(p){
   $('gNoPhoto').onclick = () => getGuide(p, '');
 }
 async function getGuide(p, photo){
-  const base = (localStorage.getItem('workerUrl') || '').trim();
+  const base = workerUrl();
   if (!base) return show('Інструкція', '<p class="msg err">Не вказана адреса сервера. Додай її в «Налаштуваннях» внизу сторінки.</p>');
   show('Готую інструкцію…', '<p class="msg">Це займає до пів хвилини.</p>');
   try{
@@ -310,7 +313,7 @@ function showSettings(){
     '<input id="fUrl" inputmode="url" autocomplete="off" placeholder="https://…workers.dev">' +
     '<p class="msg">Її видає Cloudflare після створення Worker.</p>' +
     '<div class="row"><button class="primary" id="urlSave">Зберегти</button></div>');
-  $('fUrl').value = localStorage.getItem('workerUrl') || '';
+  $('fUrl').value = workerUrl();
   $('urlSave').onclick = () => {
     localStorage.setItem('workerUrl', $('fUrl').value.trim());
     show('Збережено', '<p class="msg">Тепер фото розпізнаватимуться автоматично.</p>');
