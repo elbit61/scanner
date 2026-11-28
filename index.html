@@ -46,6 +46,12 @@ label{display:block;font-size:.9rem;color:var(--muted)}
 .name{font-weight:700;font-size:1.1rem}
 .src{font-size:.85rem;color:var(--muted);margin-top:6px}
 .card .row{margin-top:12px}
+.badge{display:inline-block;font-size:.8rem;font-weight:600;padding:2px 10px;border-radius:99px;background:var(--plum);color:var(--bg);margin:4px 0 2px}
+.badge.gen{background:transparent;color:var(--muted);border:1px solid var(--line)}
+.card h3{font-size:.95rem;margin:12px 0 2px}
+.card ul{margin:4px 0 0;padding-left:20px}
+.card li{margin:3px 0}
+.note{font-size:.85rem;color:var(--muted);margin-top:14px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -78,7 +84,7 @@ label{display:block;font-size:.9rem;color:var(--muted)}
 const $ = id => document.getElementById(id);
 const video = $('video'), canvas = $('canvas');
 const startBtn = $('startBtn'), photoBtn = $('photoBtn'), stopBtn = $('stopBtn');
-let stream = null, scanning = false, detector = null;
+let stream = null, scanning = false, detector = null, labelMode = false;
 
 if ('BarcodeDetector' in window) {
   detector = new BarcodeDetector({formats: ['ean_13','ean_8','upc_a','upc_e','code_128','code_39']});
@@ -104,11 +110,11 @@ async function startCamera(){
   await video.play();
   $('hint').hidden = true;
   startBtn.disabled = true; stopBtn.disabled = false;
-  if (detector){ scanning = true; scanLoop(); }
-  else show('Сканер штрихкодів недоступний','<p class="msg">Цей браузер не вміє читати штрихкоди. Відкрий сторінку в Chrome на Android, а поки що можна фотографувати.</p>');
+  if (detector && !labelMode){ scanning = true; scanLoop(); }
+  else if (!detector) show('Сканер штрихкодів недоступний','<p class="msg">Цей браузер не вміє читати штрихкоди. Відкрий сторінку в Chrome на Android, а поки що можна фотографувати.</p>');
 }
 function stopCamera(){
-  scanning = false;
+  scanning = false; labelMode = false;
   if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
   video.srcObject = null;
   $('hint').hidden = false;
@@ -135,8 +141,9 @@ function takePhoto(){
   canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
   canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
   const url = canvas.toDataURL('image/jpeg', 0.85);
+  const mode = labelMode;
   stopCamera();
-  recognizePhoto(url);
+  if (mode) getGuide(current, url); else recognizePhoto(url);
 }
 
 /* ---------- Пошук продукту за штрихкодом ---------- */
@@ -193,7 +200,7 @@ async function recognizePhoto(photo){
     if (!r.ok) throw new Error('http ' + r.status);
     const d = await r.json();
     if (d.name && (d.confidence === 'high' || d.confidence === 'medium')){
-      return confirmCard({code:'', name:d.name, brand:d.brand || '', qty:d.volume || '', img:'', photo, source:'розпізнано за фото (ШІ)'});
+      return confirmCard({code:'', name:d.name, brand:d.brand || '', qty:d.volume || '', img:'', photo, type:d.type || '', source:'розпізнано за фото (ШІ)'});
     }
     manualForm({photo, name:d.name || '', brand:d.brand || '',
       note: d.name ? 'Не впевнена в розпізнаванні. Перевір і виправ.'
@@ -238,9 +245,62 @@ function confirmed(p){
   current = p;
   show('Продукт підтверджено',
     '<div class="name">' + esc(p.name) + '</div>' + (p.brand ? '<div>' + esc(p.brand) + '</div>' : '') +
-    '<p class="msg">Наступний етап: інструкція, коли користуватися, а коли ні.</p>' +
-    '<div class="row"><button class="primary" id="againBtn">Сканувати ще</button></div>');
+    '<div class="row"><button class="primary" id="guideBtn">Показати інструкцію</button></div>' +
+    '<div class="row"><button id="againBtn">Сканувати ще</button></div>');
+  $('guideBtn').onclick = () => guidePrompt(p);
   $('againBtn').onclick = () => { $('result').hidden = true; startCamera(); };
+}
+
+/* ---------- Інструкція ---------- */
+function guidePrompt(p){
+  show('Інструкція',
+    '<p class="msg">Щоб показати рекомендації виробника, потрібне фото етикетки з текстом інструкції (зазвичай це зворотний бік упаковки). Без фото буде лише загальна інформація.</p>' +
+    '<div class="row"><button class="primary" id="gLabel">Сфотографувати етикетку</button></div>' +
+    '<div class="row"><button id="gNoPhoto">Без фото (лише загальне)</button></div>');
+  $('gLabel').onclick = () => { $('result').hidden = true; labelMode = true; startCamera(); window.scrollTo({top:0, behavior:'smooth'}); };
+  $('gNoPhoto').onclick = () => getGuide(p, '');
+}
+async function getGuide(p, photo){
+  const base = (localStorage.getItem('workerUrl') || '').trim();
+  if (!base) return show('Інструкція', '<p class="msg err">Не вказана адреса сервера. Додай її в «Налаштуваннях» внизу сторінки.</p>');
+  show('Готую інструкцію…', '<p class="msg">Це займає до пів хвилини.</p>');
+  try{
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 45000);
+    const body = {mode:'guide', name:p.name, brand:p.brand || '', type:p.type || '', media_type:'image/jpeg'};
+    if (photo) body.image = photo.split(',')[1];
+    const r = await fetch(base, {method:'POST', headers:{'Content-Type':'application/json'}, signal:ctrl.signal, body:JSON.stringify(body)});
+    clearTimeout(timer);
+    if (!r.ok) throw new Error('http ' + r.status);
+    renderGuide(await r.json(), p);
+  }catch(e){
+    show('Не вдалося отримати інструкцію',
+      '<p class="msg err">Немає відповіді від сервера. Перевір інтернет і спробуй ще раз.</p>' +
+      '<div class="row"><button class="primary" id="retryBtn">Спробувати ще</button></div>');
+    $('retryBtn').onclick = () => guidePrompt(p);
+  }
+}
+function listBlock(title, arr){
+  if (!arr || !arr.length) return '';
+  return '<h3>' + title + '</h3><ul>' + arr.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>';
+}
+function renderGuide(g, p){
+  const L = g.label || {}, G = g.general || {};
+  const labelHas = L.readable && ((L.how_to_use||[]).length || (L.when_to_use||[]).length || (L.when_not_to_use||[]).length || (L.warnings||[]).length || L.after_opening);
+  const labelHtml = '<span class="badge">З етикетки</span>' + (labelHas
+    ? listBlock('Як користуватися', L.how_to_use) + listBlock('Коли користуватися', L.when_to_use) +
+      listBlock('Коли не користуватися', L.when_not_to_use) + listBlock('Застереження', L.warnings) +
+      (L.after_opening ? '<h3>Після відкриття</h3><p style="margin:4px 0 0">' + esc(L.after_opening) + '</p>' : '')
+    : '<p class="msg">Інструкції виробника не знайдено. Потрібне чітке фото етикетки з текстом.</p>');
+  const genHas = (G.when_to_use||[]).length || (G.when_not_to_use||[]).length || (G.tips||[]).length;
+  const genHtml = '<div style="margin-top:16px"><span class="badge gen">Загальна інформація, не від виробника</span></div>' + (genHas
+    ? listBlock('Коли користуватися', G.when_to_use) + listBlock('Коли не користуватися', G.when_not_to_use) + listBlock('Поради', G.tips)
+    : '<p class="msg">Інформації не знайдено.</p>');
+  show('Інструкція: ' + (p.name || ''),
+    labelHtml + genHtml +
+    '<p class="note">Це довідкова інформація, а не медична порада. Якщо є алергія, захворювання шкіри, вагітність або сумніви, прочитай вкладиш у коробці або запитай лікаря чи фармацевта.</p>' +
+    '<div class="row"><button class="primary" id="againBtn2">Сканувати ще</button></div>');
+  $('againBtn2').onclick = () => { $('result').hidden = true; startCamera(); };
 }
 
 /* ---------- Налаштування ---------- */
