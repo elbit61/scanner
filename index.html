@@ -150,9 +150,11 @@ async function lookup(code){
       const url = 'https://' + s.host + '/api/v2/product/' + encodeURIComponent(code) +
         '.json?fields=product_name,product_name_uk,brands,quantity,image_front_small_url';
       const r = await fetch(url);
-      if (!r.ok) continue;
+      if (r.status !== 404 && !r.ok) continue;
       reached = true;
-      const j = await r.json();
+      let j = null;
+      try { j = await r.json(); } catch(e) { continue; }
+      if (!j) continue;
       const p = j.product;
       if (j.status === 1 && p && (p.product_name || p.product_name_uk || p.brands)){
         return {found:true, code, name:p.product_name_uk || p.product_name || '', brand:p.brands || '',
