@@ -9,7 +9,7 @@
 <link rel="icon" href="icon-192.png">
 <title>Скан косметики</title>
 <style>
-:root{color-scheme:light;--bg:#f2e6d3;--ink:#4a1523;--muted:#7a4a55;--plum:#6e1f33;--card:#fbf5ea;--line:#d9c7aa;--ok:#6e1f33}
+:root{color-scheme:light;--bg:#f8f1e5;--ink:#4a1523;--muted:#7a4a55;--plum:#6e1f33;--card:#fffcf6;--line:#e6d8c0;--ok:#6e1f33}
 *{box-sizing:border-box}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.45;padding:env(safe-area-inset-top,0) 16px env(safe-area-inset-bottom,0)}
@@ -327,13 +327,11 @@ async function confirmed(p){
 /* ---------- Інструкція ---------- */
 function guidePrompt(p){
   show('Інструкція',
-    '<p class="msg">Щоб показати рекомендації виробника, потрібне фото етикетки з текстом інструкції (зазвичай це зворотний бік упаковки). Без фото буде лише загальна інформація.</p>' +
-    '<div class="row"><button class="primary" id="gLabel">Сфотографувати етикетку</button></div>' +
-    '<div class="row"><button id="gWeb">Знайти на сайті виробника</button></div>' +
-    '<div class="row"><button id="gNoPhoto">Без фото (лише загальне)</button></div>');
+    '<p class="msg">Обери, звідки взяти інформацію про користування.</p>' +
+    '<div class="row"><button class="primary" id="gWeb">Знайти на сайті виробника</button></div>' +
+    '<div class="row"><button id="gGen">Загальна інформація</button></div>');
   $('gWeb').onclick = () => getWebGuide(p);
-  $('gLabel').onclick = () => { $('result').hidden = true; labelMode = true; startCamera(); window.scrollTo({top:0, behavior:'smooth'}); };
-  $('gNoPhoto').onclick = () => getGuide(p, '');
+  $('gGen').onclick = () => getGuide(p, p.photo || '');
 }
 async function getGuide(p, photo){
   const base = workerUrl();
@@ -362,13 +360,14 @@ function listBlock(title, arr){
 function guideHtml(g){
   const L = g.label || {}, G = g.general || {};
   const labelHas = L.readable && ((L.how_to_use||[]).length || (L.when_to_use||[]).length || (L.when_not_to_use||[]).length || (L.warnings||[]).length || L.after_opening);
-  const labelHtml = '<span class="badge">З етикетки</span>' + (labelHas
-    ? listBlock('Як користуватися', L.how_to_use) + listBlock('Коли користуватися', L.when_to_use) +
+  const labelHtml = labelHas
+    ? '<span class="badge">З етикетки</span>' +
+      listBlock('Як користуватися', L.how_to_use) + listBlock('Коли користуватися', L.when_to_use) +
       listBlock('Коли не користуватися', L.when_not_to_use) + listBlock('Застереження', L.warnings) +
       (L.after_opening ? '<h3>Після відкриття</h3><p style="margin:4px 0 0">' + esc(L.after_opening) + '</p>' : '')
-    : '<p class="msg">Інструкції виробника не знайдено. Потрібне чітке фото етикетки з текстом.</p>');
+    : '';
   const genHas = (G.when_to_use||[]).length || (G.when_not_to_use||[]).length || (G.tips||[]).length;
-  const genHtml = '<div style="margin-top:16px"><span class="badge gen">Загальна інформація, не від виробника</span></div>' + (genHas
+  const genHtml = '<div style="margin-top:' + (labelHas ? '16' : '0') + 'px"><span class="badge gen">Загальна інформація, не від виробника</span></div>' + (genHas
     ? listBlock('Коли користуватися', G.when_to_use) + listBlock('Коли не користуватися', G.when_not_to_use) + listBlock('Поради', G.tips)
     : '<p class="msg">Інформації не знайдено.</p>');
   return labelHtml + genHtml;
@@ -407,7 +406,7 @@ async function getWebGuide(p){
 function webHtml(w){
   let host = '';
   try { if (w.found && /^https:\/\//.test(w.source_url)) host = new URL(w.source_url).hostname; } catch(e){}
-  if (!host) return '<p class="msg">Офіційної сторінки виробника з інструкцією для цього продукту не знайдено. Спробуй сфотографувати етикетку.</p>';
+  if (!host) return '<p class="msg">Офіційної сторінки виробника з інструкцією для цього продукту не знайдено. Спробуй «Загальна інформація».</p>';
   return '<span class="badge">З сайту виробника</span>' +
     '<p class="msg" style="margin:6px 0 0">Джерело: <a href="' + esc(w.source_url) + '" target="_blank" rel="noopener">' + esc(host) + '</a></p>' +
     listBlock('Як користуватися', w.how_to_use) + listBlock('Коли користуватися', w.when_to_use) +
